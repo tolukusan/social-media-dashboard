@@ -16,6 +16,10 @@ import type { ConnectedAccountProvider } from '../accounts/account-contract.js';
 import type { AccountAnalyticsQueryDto } from './account-analytics.dto.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// A long sync writes one record at a time inside a single transaction, and a
+// serverless database may need several seconds to resume from idle. Prisma's
+// defaults (2 s to start, 5 s to finish) are too short for either case.
+const LONG_TRANSACTION = { maxWait: 15_000, timeout: 60_000 };
 const isLinkedInProvider = (provider: IntegrationProvider) =>
   provider === IntegrationProvider.LINKEDIN_ADS ||
   provider === IntegrationProvider.LINKEDIN_ORGANIC;
@@ -561,7 +565,7 @@ export class AccountAnalyticsService {
         else counts.created++;
       }
       return counts;
-    });
+    }, LONG_TRANSACTION);
   }
 
   async list(connectionId: string, query: AccountAnalyticsQueryDto) {
@@ -661,6 +665,6 @@ export class AccountAnalyticsService {
         accountValues: accountValues.count,
         emptyRecords: emptyRecords.count,
       };
-    });
+    }, LONG_TRANSACTION);
   }
 }

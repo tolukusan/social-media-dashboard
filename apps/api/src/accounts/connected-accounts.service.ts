@@ -3,6 +3,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
@@ -253,6 +254,7 @@ function calculated(value: number | null, previous: number | null) {
 
 @Injectable()
 export class ConnectedAccountsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(ConnectedAccountsService.name);
   private timer?: ReturnType<typeof setInterval>;
   private workerTimer?: ReturnType<typeof setInterval>;
   private workerTickRunning = false;
@@ -1341,9 +1343,22 @@ export class ConnectedAccountsService implements OnModuleInit, OnModuleDestroy {
       });
       return result;
     } catch (error) {
+      const errorCode = this.errorCode(error);
+      if (errorCode === 'SYNC_FAILED') {
+        // Provider HTTP failures are logged by the provider client. Log the
+        // class and code of other failures (no message: it can contain data).
+        const name = error instanceof Error ? error.name : 'UnknownError';
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code: unknown }).code)
+            : 'none';
+        this.logger.warn(
+          `ACCOUNT_SYNC_FAILED account=${id} error=${name} code=${code}`,
+        );
+      }
       await this.prisma.connectedAccount.updateMany({
         where: { id },
-        data: { lastSyncErrorCode: this.errorCode(error) },
+        data: { lastSyncErrorCode: errorCode },
       });
       if (
         error instanceof BadRequestException ||
