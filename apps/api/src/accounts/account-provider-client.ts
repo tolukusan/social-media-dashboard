@@ -90,6 +90,14 @@ function providerDate(value: unknown): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+// YouTube Analytics reports some metrics, notably likes, as net changes, so a
+// day or video can come back negative when removals exceed additions. The
+// catalogue defines these counts as non-negative, so a negative value is
+// treated as unavailable for that metric instead of failing the whole sync.
+function youTubeNetNegative(value: unknown) {
+  return Number(value) < 0;
+}
+
 @Injectable()
 export class AccountProviderClient {
   private readonly logger = new Logger(AccountProviderClient.name);
@@ -1473,7 +1481,12 @@ export class AccountProviderClient {
       const date = validDay(String(row[headers.indexOf('day')]));
       for (const [source, code] of Object.entries(map)) {
         const index = headers.indexOf(source);
-        if (index < 0 || row[index] === null || row[index] === undefined)
+        if (
+          index < 0 ||
+          row[index] === null ||
+          row[index] === undefined ||
+          youTubeNetNegative(row[index])
+        )
           continue;
         metrics.push({
           date,
@@ -1569,7 +1582,12 @@ export class AccountProviderClient {
         ['shares', 'SHARES'],
       ]) {
         const index = headers.indexOf(source);
-        if (index >= 0 && row[index] !== null && row[index] !== undefined)
+        if (
+          index >= 0 &&
+          row[index] !== null &&
+          row[index] !== undefined &&
+          !youTubeNetNegative(row[index])
+        )
           metricValues[target] = metricNumber(row[index]);
       }
       const publishedAt = providerDate(snippet?.publishedAt);

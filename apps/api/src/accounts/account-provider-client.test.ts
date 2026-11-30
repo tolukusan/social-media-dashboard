@@ -405,6 +405,68 @@ describe('account provider read-only analytics', () => {
     ).toBe(true);
   });
 
+  it('treats net-negative YouTube values as unavailable instead of failing the sync', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(input.toString());
+        if (
+          url.hostname === 'youtubeanalytics.googleapis.com' &&
+          url.searchParams.get('dimensions') === 'day'
+        )
+          return Response.json({
+            columnHeaders: [
+              { name: 'day' },
+              { name: 'views' },
+              { name: 'likes' },
+            ],
+            rows: [
+              ['2026-10-12', 20, -1],
+              ['2026-10-13', 18, 2],
+            ],
+          });
+        if (url.hostname === 'youtubeanalytics.googleapis.com')
+          return Response.json({
+            columnHeaders: [
+              { name: 'video' },
+              { name: 'views' },
+              { name: 'likes' },
+            ],
+            rows: [['video_123', 42, -2]],
+          });
+        if (url.pathname.endsWith('/channels'))
+          return Response.json({
+            items: [
+              { id: 'channel_123', statistics: { subscriberCount: '9' } },
+            ],
+          });
+        if (url.pathname.endsWith('/videos'))
+          return Response.json({ items: [{ id: 'video_123', snippet: {} }] });
+        throw new Error(`Unexpected provider endpoint: ${url.pathname}`);
+      }),
+    );
+
+    const result = await new AccountProviderClient().sync(
+      {
+        provider: 'YOUTUBE',
+        externalAccountId: 'channel_123',
+        credentialCiphertext: 'unused-in-unit-test',
+      },
+      { accessToken: 'fixture-token' },
+      '2026-10-12',
+      '2026-10-13',
+    );
+
+    const likes = result.metrics.filter((metric) => metric.code === 'LIKES');
+    expect(likes).toEqual([
+      expect.objectContaining({ date: '2026-10-13', value: 2 }),
+    ]);
+    expect(result.metrics).toContainEqual(
+      expect.objectContaining({ date: '2026-10-12', code: 'VIEWS', value: 20 }),
+    );
+    expect(result.posts[0]?.metricValues).toEqual({ VIEWS: 42 });
+  });
+
   it('keeps Facebook organic views separate from paid and mixed values', async () => {
     vi.stubEnv('INTEGRATION_META_API_VERSION', 'v23.0');
     const fetcher = vi.fn(async (input: string | URL | Request) => {
