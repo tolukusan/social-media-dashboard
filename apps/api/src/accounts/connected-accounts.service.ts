@@ -194,6 +194,26 @@ const metricCatalog: Record<
     },
     { code: 'LIKES', label: 'Likes', unit: 'COUNT', mode: 'SUM' },
   ],
+  // Website metrics from kpi-catalog section 6. Daily users are summed and
+  // labelled "Aggregated" (KQ-002): they are not deduplicated unique users.
+  GOOGLE_ANALYTICS: [
+    { code: 'USERS', label: 'Aggregated users', unit: 'COUNT', mode: 'SUM' },
+    {
+      code: 'NEW_USERS',
+      label: 'Aggregated new users',
+      unit: 'COUNT',
+      mode: 'SUM',
+    },
+    { code: 'SESSIONS', label: 'Sessions', unit: 'COUNT', mode: 'SUM' },
+    {
+      code: 'ENGAGED_SESSIONS',
+      label: 'Engaged sessions',
+      unit: 'COUNT',
+      mode: 'SUM',
+    },
+    { code: 'PAGE_VIEWS', label: 'Page views', unit: 'COUNT', mode: 'SUM' },
+    { code: 'EVENT_COUNT', label: 'Event count', unit: 'COUNT', mode: 'SUM' },
+  ],
 };
 
 type AccountMetricRow = {
@@ -209,6 +229,7 @@ const topPostMetric: Partial<Record<ConnectedAccountProvider, string>> = {
   FACEBOOK: 'ORGANIC_VIEWS',
   LINKEDIN: 'ORGANIC_POST_IMPRESSIONS',
   YOUTUBE: 'VIEWS',
+  GOOGLE_ANALYTICS: 'PAGE_VIEWS',
 };
 
 function dayDiff(from: string, to: string) {
@@ -302,6 +323,7 @@ export class ConnectedAccountsService implements OnModuleInit, OnModuleDestroy {
           'FACEBOOK',
           'LINKEDIN',
           'YOUTUBE',
+          'GOOGLE_ANALYTICS',
           'ZOHO_CAMPAIGNS',
         ] as const
       ).map((provider) => ({
@@ -1911,6 +1933,7 @@ export class ConnectedAccountsService implements OnModuleInit, OnModuleDestroy {
     let providerAccessRevocation: ProviderAccessRevocation = 'not_supported';
     if (
       account.provider === 'YOUTUBE' ||
+      account.provider === 'GOOGLE_ANALYTICS' ||
       account.provider === 'ZOHO_CAMPAIGNS'
     ) {
       try {
@@ -1918,12 +1941,30 @@ export class ConnectedAccountsService implements OnModuleInit, OnModuleDestroy {
           throw new Error('No credential remains for revocation.');
         const credentials = decryptCredentials(account.credentialCiphertext);
         const grantToken = credentials.refreshToken ?? credentials.accessToken;
+        // YouTube and Google Analytics share one Google OAuth app. Google
+        // revokes every scope a user granted that app, so another active
+        // Google account keeps the grant even when its token differs.
+        const googleProviders: ConnectedAccountProvider[] = [
+          'YOUTUBE',
+          'GOOGLE_ANALYTICS',
+        ];
+        const isGoogle = googleProviders.includes(account.provider);
         const relatedAccounts = await this.prisma.connectedAccount.findMany({
-          where: { provider: account.provider, active: true, id: { not: id } },
-          select: { credentialCiphertext: true },
+          where: {
+            provider: isGoogle ? { in: googleProviders } : account.provider,
+            active: true,
+            id: { not: id },
+          },
+          select: { credentialCiphertext: true, provider: true },
         });
         let couldNotCheckAllCredentials = false;
         const grantIsStillUsed = relatedAccounts.some((related) => {
+          if (
+            isGoogle &&
+            related.provider &&
+            related.provider !== account.provider
+          )
+            return true;
           if (!related.credentialCiphertext) return false;
           try {
             const relatedCredentials = decryptCredentials(
@@ -2448,7 +2489,7 @@ export class ConnectedAccountsService implements OnModuleInit, OnModuleDestroy {
         postSnapshotRetentionDays: 42,
         historyFetchDays: 365,
       };
-    if (provider === 'YOUTUBE')
+    if (provider === 'YOUTUBE' || provider === 'GOOGLE_ANALYTICS')
       return {
         maxReportDays: 365,
         accountMetricRetentionDays: null,
@@ -2546,6 +2587,7 @@ export class ConnectedAccountsService implements OnModuleInit, OnModuleDestroy {
       'FACEBOOK',
       'LINKEDIN',
       'YOUTUBE',
+      'GOOGLE_ANALYTICS',
       'ZOHO_CAMPAIGNS',
     ].includes(value);
   }

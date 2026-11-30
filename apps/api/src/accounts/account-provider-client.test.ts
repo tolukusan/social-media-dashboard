@@ -304,6 +304,277 @@ describe('account provider read-only analytics', () => {
     expect(url.searchParams.get('scope')).not.toContain('youtube.force-ssl');
   });
 
+  it('requests only read-only Google Analytics access with offline refresh', () => {
+    vi.stubEnv('INTEGRATION_GOOGLE_CLIENT_ID', 'test-client-id');
+    const url = new URL(
+      new AccountProviderClient().authorizationUrl(
+        'GOOGLE_ANALYTICS',
+        'opaque-test-state',
+        'https://api.example.test/api/v1/accounts/oauth/callback',
+      ),
+    );
+    expect(url.origin).toBe('https://accounts.google.com');
+    expect(url.searchParams.get('client_id')).toBe('test-client-id');
+    expect(url.searchParams.get('state')).toBe('opaque-test-state');
+    expect(url.searchParams.get('access_type')).toBe('offline');
+    expect(url.searchParams.get('scope')).toBe(
+      'https://www.googleapis.com/auth/analytics.readonly',
+    );
+  });
+
+  it('discovers Google Analytics 4 properties across account summary pages', async () => {
+    const pageTokens: Array<string | null> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(input.toString());
+        expect(url.origin).toBe('https://analyticsadmin.googleapis.com');
+        expect(url.pathname).toBe('/v1beta/accountSummaries');
+        pageTokens.push(url.searchParams.get('pageToken'));
+        if (!url.searchParams.has('pageToken'))
+          return Response.json({
+            accountSummaries: [
+              {
+                displayName: 'Ibadan Digital Academy',
+                propertySummaries: [
+                  {
+                    property: 'properties/481147103',
+                    displayName: 'ibadandigitalacademy.com',
+                  },
+                  { property: 'not-a-property', displayName: 'Ignored' },
+                ],
+              },
+            ],
+            nextPageToken: 'next-page',
+          });
+        return Response.json({
+          accountSummaries: [
+            {
+              propertySummaries: [
+                { property: 'properties/22', displayName: 'Second site' },
+              ],
+            },
+          ],
+        });
+      }),
+    );
+
+    const candidates = await new AccountProviderClient().discover(
+      'GOOGLE_ANALYTICS',
+      { accessToken: 'google-token', expiresAt: '2026-11-30T12:00:00.000Z' },
+    );
+
+    expect(pageTokens).toEqual([null, 'next-page']);
+    expect(candidates).toEqual([
+      expect.objectContaining({
+        provider: 'GOOGLE_ANALYTICS',
+        kind: 'SOCIAL',
+        externalAccountId: '481147103',
+        displayName: 'ibadandigitalacademy.com',
+        handle: 'Ibadan Digital Academy',
+        profileUrl:
+          'https://analytics.google.com/analytics/web/#/p481147103/reports/intelligenthome',
+      }),
+      expect.objectContaining({
+        externalAccountId: '22',
+        displayName: 'Second site',
+      }),
+    ]);
+  });
+
+  it('normalizes Google Analytics daily website metrics and top pages from a golden payload', async () => {
+    const requests: Array<{ url: URL; init?: RequestInit }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input.toString());
+        requests.push({ url, init });
+        const body = JSON.parse(String(init?.body)) as {
+          dimensions: Array<{ name: string }>;
+        };
+        if (body.dimensions[0]?.name === 'date')
+          return Response.json({
+            dimensionHeaders: [{ name: 'date' }],
+            metricHeaders: [
+              { name: 'activeUsers' },
+              { name: 'newUsers' },
+              { name: 'sessions' },
+              { name: 'engagedSessions' },
+              { name: 'screenPageViews' },
+              { name: 'eventCount' },
+            ],
+            rows: [
+              {
+                dimensionValues: [{ value: '20261001' }],
+                metricValues: [
+                  { value: '15' },
+                  { value: '13' },
+                  { value: '16' },
+                  { value: '8' },
+                  { value: '31' },
+                  { value: '86' },
+                ],
+              },
+              {
+                dimensionValues: [{ value: '20261002' }],
+                metricValues: [
+                  { value: '0' },
+                  { value: '0' },
+                  { value: '0' },
+                  { value: '0' },
+                  { value: '0' },
+                  { value: '0' },
+                ],
+              },
+            ],
+          });
+        return Response.json({
+          dimensionHeaders: [
+            { name: 'hostName' },
+            { name: 'pagePath' },
+            { name: 'pageTitle' },
+          ],
+          metricHeaders: [{ name: 'screenPageViews' }],
+          rows: [
+            {
+              dimensionValues: [
+                { value: 'ibadandigitalacademy.com' },
+                { value: '/courses/data-analysis/' },
+                { value: 'Data Analysis Course' },
+              ],
+              metricValues: [{ value: '120' }],
+            },
+            {
+              dimensionValues: [
+                { value: 'evil.example/x' },
+                { value: '/' },
+                { value: '' },
+              ],
+              metricValues: [{ value: '7' }],
+            },
+          ],
+        });
+      }),
+    );
+
+    const result = await new AccountProviderClient().sync(
+      {
+        provider: 'GOOGLE_ANALYTICS',
+        externalAccountId: '481147103',
+        credentialCiphertext: 'unused-in-unit-test',
+      },
+      { accessToken: 'fixture-token' },
+      '2026-10-01',
+      '2026-10-03',
+    );
+
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.url.href).toBe(
+        'https://analyticsdata.googleapis.com/v1beta/properties/481147103:runReport',
+      );
+      expect(request.init?.method).toBe('POST');
+      expect(
+        (request.init?.headers as Record<string, string>).Authorization,
+      ).toBe('Bearer fixture-token');
+    }
+    const dailyBody = JSON.parse(String(requests[0].init?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(dailyBody.dateRanges).toEqual([
+      { startDate: '2026-10-01', endDate: '2026-10-03' },
+    ]);
+    // Days GA4 omits stay missing; they are never filled with zeroes.
+    expect(dailyBody.keepEmptyRows).toBeUndefined();
+
+    expect(result.metrics).toHaveLength(12);
+    expect(result.metrics).toContainEqual({
+      date: '2026-10-01',
+      scope: 'DAILY',
+      code: 'USERS',
+      sourceMetric: 'activeUsers',
+      value: 15,
+    });
+    expect(result.metrics).toContainEqual(
+      expect.objectContaining({
+        date: '2026-10-01',
+        code: 'PAGE_VIEWS',
+        sourceMetric: 'screenPageViews',
+        value: 31,
+      }),
+    );
+    expect(result.metrics).toContainEqual(
+      expect.objectContaining({
+        date: '2026-10-02',
+        code: 'SESSIONS',
+        value: 0,
+      }),
+    );
+    expect(result.metrics.some((metric) => metric.date === '2026-10-03')).toBe(
+      false,
+    );
+
+    expect(result.posts).toHaveLength(2);
+    expect(result.posts[0]).toEqual(
+      expect.objectContaining({
+        title: 'Data Analysis Course',
+        postType: 'PAGE',
+        permalink: 'https://ibadandigitalacademy.com/courses/data-analysis/',
+        publishedAt: null,
+        metricValues: { PAGE_VIEWS: 120 },
+        dataScope: 'DATE_RANGE',
+      }),
+    );
+    expect(result.posts[0].externalPostId).toMatch(/^page:[0-9a-f]{32}$/);
+    // An invalid host is not turned into a link, and the path stands in for a
+    // missing title.
+    expect(result.posts[1]).toEqual(
+      expect.objectContaining({ title: '/', permalink: null }),
+    );
+  });
+
+  it('exchanges, refreshes and revokes Google Analytics tokens through Google OAuth', async () => {
+    vi.stubEnv('INTEGRATION_GOOGLE_CLIENT_ID', 'test-client-id');
+    vi.stubEnv('INTEGRATION_GOOGLE_CLIENT_SECRET', 'test-client-secret');
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(input.toString());
+        urls.push(`${url.origin}${url.pathname}`);
+        if (url.pathname === '/revoke') return new Response(null);
+        return Response.json({
+          access_token: 'new-access',
+          refresh_token: 'new-refresh',
+          expires_in: 3600,
+        });
+      }),
+    );
+    const client = new AccountProviderClient();
+
+    await client.exchangeCode(
+      'GOOGLE_ANALYTICS',
+      'auth-code',
+      'https://api.example.test/api/v1/accounts/oauth/callback',
+    );
+    const refreshed = await client.refreshCredentials('GOOGLE_ANALYTICS', {
+      accessToken: 'old-access',
+      refreshToken: 'kept-refresh',
+    });
+    await client.revokeCredentials('GOOGLE_ANALYTICS', {
+      accessToken: 'old-access',
+      refreshToken: 'kept-refresh',
+    });
+
+    expect(refreshed.refreshToken).toBe('kept-refresh');
+    expect(urls).toEqual([
+      'https://oauth2.googleapis.com/token',
+      'https://oauth2.googleapis.com/token',
+      'https://oauth2.googleapis.com/revoke',
+    ]);
+  });
+
   it('normalizes channel, daily metric, and top-video data from YouTube', async () => {
     const fetcher = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(input.toString());

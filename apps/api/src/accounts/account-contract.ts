@@ -3,6 +3,7 @@ export const connectedAccountProviders = [
   'FACEBOOK',
   'LINKEDIN',
   'YOUTUBE',
+  'GOOGLE_ANALYTICS',
   'ZOHO_CAMPAIGNS',
 ] as const;
 

@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import type {
   ConnectedAccountProvider,
   EmailCampaignObservation,
@@ -111,6 +112,8 @@ export class AccountProviderClient {
         'LinkedIn API version configured by app'
       );
     if (provider === 'YOUTUBE') return 'YouTube Data API v3 / Analytics API v2';
+    if (provider === 'GOOGLE_ANALYTICS')
+      return 'Google Analytics Data API v1beta / Admin API v1beta';
     return 'Zoho Campaigns API v1.1';
   }
 
@@ -152,7 +155,7 @@ export class AccountProviderClient {
       );
       return url.toString();
     }
-    if (provider === 'YOUTUBE') {
+    if (provider === 'YOUTUBE' || provider === 'GOOGLE_ANALYTICS') {
       const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
       url.searchParams.set(
         'client_id',
@@ -165,7 +168,9 @@ export class AccountProviderClient {
       url.searchParams.set('prompt', 'consent');
       url.searchParams.set(
         'scope',
-        'https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly',
+        provider === 'YOUTUBE'
+          ? 'https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly'
+          : 'https://www.googleapis.com/auth/analytics.readonly',
       );
       return url.toString();
     }
@@ -254,7 +259,7 @@ export class AccountProviderClient {
         ),
       );
     }
-    if (provider === 'YOUTUBE') {
+    if (provider === 'YOUTUBE' || provider === 'GOOGLE_ANALYTICS') {
       form.set('client_id', process.env.INTEGRATION_GOOGLE_CLIENT_ID!);
       form.set('client_secret', process.env.INTEGRATION_GOOGLE_CLIENT_SECRET!);
       return tokenCredentials(
@@ -288,6 +293,8 @@ export class AccountProviderClient {
       return this.discoverMeta(provider, credentials);
     if (provider === 'LINKEDIN') return this.discoverLinkedIn(credentials);
     if (provider === 'YOUTUBE') return this.discoverYouTube(credentials);
+    if (provider === 'GOOGLE_ANALYTICS')
+      return this.discoverGoogleAnalytics(credentials);
     const region = process.env.INTEGRATION_ZOHO_REGION!;
     return [
       {
@@ -622,6 +629,13 @@ export class AccountProviderClient {
       );
     if (account.provider === 'YOUTUBE')
       return this.syncYouTube(account.externalAccountId, credentials, from, to);
+    if (account.provider === 'GOOGLE_ANALYTICS')
+      return this.syncGoogleAnalytics(
+        account.externalAccountId,
+        credentials,
+        from,
+        to,
+      );
     return this.syncZoho(credentials, from, to);
   }
 
@@ -1605,6 +1619,176 @@ export class AccountProviderClient {
     });
   }
 
+  private async discoverGoogleAnalytics(credentials: OAuthCredentials) {
+    const url = new URL(
+      'https://analyticsadmin.googleapis.com/v1beta/accountSummaries',
+    );
+    url.searchParams.set('pageSize', '200');
+    const candidates: ConnectedCandidate[] = [];
+    const seenTokens = new Set<string>();
+    let pageToken: string | null = null;
+    for (let pageIndex = 0; pageIndex < 10; pageIndex += 1) {
+      const pageUrl = new URL(url);
+      if (pageToken) pageUrl.searchParams.set('pageToken', pageToken);
+      const result = await this.requestJson(pageUrl, credentials.accessToken);
+      for (const accountValue of records(result.accountSummaries ?? [])) {
+        const account = record(accountValue);
+        for (const propertyValue of records(account.propertySummaries ?? [])) {
+          const property = record(propertyValue);
+          const propertyId = stringValue(property.property).match(
+            /^properties\/(\d{1,20})$/,
+          )?.[1];
+          if (!propertyId) continue;
+          candidates.push({
+            provider: 'GOOGLE_ANALYTICS',
+            kind: 'SOCIAL',
+            externalAccountId: propertyId,
+            displayName:
+              text(property.displayName, 160) ?? 'Google Analytics property',
+            handle: text(account.displayName, 160),
+            profileUrl: `https://analytics.google.com/analytics/web/#/p${propertyId}/reports/intelligenthome`,
+            profileMetadataExpiresAt: null,
+            credentials,
+            tokenExpiresAt: credentials.expiresAt
+              ? new Date(credentials.expiresAt)
+              : null,
+          });
+        }
+      }
+      const nextToken = stringValue(result.nextPageToken);
+      if (!nextToken || seenTokens.has(nextToken)) break;
+      seenTokens.add(nextToken);
+      pageToken = nextToken;
+    }
+    return candidates.slice(0, 500);
+  }
+
+  // Google Analytics 4 website metrics (kpi-catalog section 6). Days that GA4
+  // does not return stay missing: keepEmptyRows is not requested, so no zero
+  // is invented for a day the provider did not report.
+  private async syncGoogleAnalytics(
+    propertyId: string,
+    credentials: OAuthCredentials,
+    from: string,
+    to: string,
+  ): Promise<ProviderSyncResult> {
+    if (!/^\d{1,20}$/.test(propertyId))
+      providerFailure(
+        'INVALID_PROVIDER_RESPONSE',
+        'The saved Google Analytics property is not valid. Reconnect the account.',
+      );
+    const reportUrl = new URL(
+      `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`,
+    );
+    const metricMap: Array<[string, string]> = [
+      ['activeUsers', 'USERS'],
+      ['newUsers', 'NEW_USERS'],
+      ['sessions', 'SESSIONS'],
+      ['engagedSessions', 'ENGAGED_SESSIONS'],
+      ['screenPageViews', 'PAGE_VIEWS'],
+      ['eventCount', 'EVENT_COUNT'],
+    ];
+    const daily = await this.requestJson(
+      reportUrl,
+      credentials.accessToken,
+      {},
+      'BEARER',
+      {
+        dateRanges: [{ startDate: from, endDate: to }],
+        dimensions: [{ name: 'date' }],
+        metrics: metricMap.map(([name]) => ({ name })),
+        orderBys: [{ dimension: { dimensionName: 'date' } }],
+        limit: 1000,
+      },
+    );
+    const metricNames = records(daily.metricHeaders ?? []).map((value) =>
+      stringValue(record(value).name),
+    );
+    const metrics: MetricObservation[] = [];
+    for (const rowValue of records(daily.rows ?? [])) {
+      const row = record(rowValue);
+      const rawDate = stringValue(
+        record(records(row.dimensionValues ?? [])[0]).value,
+      );
+      const parts = rawDate.match(/^(\d{4})(\d{2})(\d{2})$/);
+      if (!parts)
+        providerFailure(
+          'INVALID_PROVIDER_RESPONSE',
+          'Google Analytics returned an unexpected report date.',
+        );
+      const date = validDay(`${parts[1]}-${parts[2]}-${parts[3]}`);
+      const values = records(row.metricValues ?? []);
+      for (const [source, code] of metricMap) {
+        const index = metricNames.indexOf(source);
+        const value = index < 0 ? undefined : record(values[index]).value;
+        if (value === undefined || value === null) continue;
+        metrics.push({
+          date,
+          scope: 'DAILY',
+          code,
+          sourceMetric: source,
+          value: metricNumber(value),
+        });
+      }
+    }
+
+    const pages = await this.requestJson(
+      reportUrl,
+      credentials.accessToken,
+      {},
+      'BEARER',
+      {
+        dateRanges: [{ startDate: from, endDate: to }],
+        dimensions: [
+          { name: 'hostName' },
+          { name: 'pagePath' },
+          { name: 'pageTitle' },
+        ],
+        metrics: [{ name: 'screenPageViews' }],
+        orderBys: [{ metric: { metricName: 'screenPageViews' }, desc: true }],
+        limit: 10,
+      },
+    );
+    const posts: PostObservation[] = records(pages.rows ?? [])
+      .slice(0, 10)
+      .flatMap((rowValue) => {
+        const row = record(rowValue);
+        const [host, path, title] = records(row.dimensionValues ?? []).map(
+          (value) => stringValue(record(value).value),
+        );
+        const views = record(records(row.metricValues ?? [])[0]).value;
+        if (!path || views === undefined || views === null) return [];
+        const validHost = /^[a-z0-9.-]{1,253}$/i.test(host ?? '');
+        const validPath = /^\/[^\s]{0,1900}$/.test(path);
+        return [
+          {
+            // Page paths can be long, so the stable object id is a hash.
+            externalPostId: `page:${createHash('sha256')
+              .update(`${host ?? ''}${path}`)
+              .digest('hex')
+              .slice(0, 32)}`,
+            title: text(title, 500) ?? text(path, 500),
+            postType: 'PAGE',
+            permalink: validHost && validPath ? `https://${host}${path}` : null,
+            publishedAt: null,
+            metricValues: { PAGE_VIEWS: metricNumber(views) },
+            dataScope: 'DATE_RANGE' as const,
+          },
+        ];
+      });
+
+    return {
+      metrics,
+      posts,
+      emailCampaigns: [],
+      caveats: [
+        'Google Analytics can omit or revise the newest days while data is processed.',
+        'Users are summed across days as aggregated users; one person visiting on several days is counted on each day.',
+        'Top pages show up to 10 pages ranked by views for the selected period.',
+      ],
+    };
+  }
+
   private async syncZoho(
     credentials: OAuthCredentials,
     from: string,
@@ -1775,7 +1959,7 @@ export class AccountProviderClient {
         refreshToken: credentials.refreshToken,
       };
     }
-    if (provider === 'YOUTUBE') {
+    if (provider === 'YOUTUBE' || provider === 'GOOGLE_ANALYTICS') {
       form.set('client_id', process.env.INTEGRATION_GOOGLE_CLIENT_ID!);
       form.set('client_secret', process.env.INTEGRATION_GOOGLE_CLIENT_SECRET!);
       const refreshed = tokenCredentials(
@@ -1821,7 +2005,7 @@ export class AccountProviderClient {
     provider: ConnectedAccountProvider,
     credentials: OAuthCredentials,
   ): Promise<Exclude<ProviderAccessRevocation, 'still_in_use'>> {
-    if (provider === 'YOUTUBE') {
+    if (provider === 'YOUTUBE' || provider === 'GOOGLE_ANALYTICS') {
       return this.postRevocation(
         new URL('https://oauth2.googleapis.com/revoke'),
         new URLSearchParams({
@@ -1930,9 +2114,10 @@ export class AccountProviderClient {
     token?: string,
     extraHeaders: Record<string, string> = {},
     scheme: 'BEARER' | 'ZOHO' = 'BEARER',
+    jsonBody?: Record<string, unknown>,
   ) {
     if (
-      !/^https:\/\/(graph\.facebook\.com|api\.linkedin\.com|www\.googleapis\.com|youtubeanalytics\.googleapis\.com|campaigns\.zoho\.(com|eu|in|com\.au|jp|com\.cn))$/.test(
+      !/^https:\/\/(graph\.facebook\.com|api\.linkedin\.com|www\.googleapis\.com|youtubeanalytics\.googleapis\.com|analyticsdata\.googleapis\.com|analyticsadmin\.googleapis\.com|campaigns\.zoho\.(com|eu|in|com\.au|jp|com\.cn))$/.test(
         url.origin,
       )
     )
@@ -1942,12 +2127,17 @@ export class AccountProviderClient {
       );
     try {
       const headers: Record<string, string> = { ...extraHeaders };
+      if (jsonBody) headers['Content-Type'] = 'application/json';
       if (token)
         headers.Authorization = `${scheme === 'ZOHO' ? 'Zoho-oauthtoken' : 'Bearer'} ${token}`;
       for (let attempt = 0; attempt < 3; attempt += 1) {
         let response: Response;
         try {
           response = await fetch(url, {
+            // Only read-only report queries are sent as POST bodies.
+            ...(jsonBody
+              ? { method: 'POST', body: JSON.stringify(jsonBody) }
+              : {}),
             headers,
             signal: AbortSignal.timeout(this.timeoutMs),
             redirect: 'error',

@@ -140,6 +140,97 @@ describe('Meta annual report ranges', () => {
   });
 });
 
+describe('Google Analytics website report', () => {
+  const property = {
+    id: 'ga-account',
+    provider: 'GOOGLE_ANALYTICS',
+    kind: 'SOCIAL',
+    externalAccountId: '481147103',
+    displayName: 'ibadandigitalacademy.com',
+    handle: 'Ibadan Digital Academy',
+    profileUrl: null,
+    profileMetadataExpiresAt: null,
+    active: true,
+    connectedAt: new Date('2026-10-01T00:00:00.000Z'),
+    lastSyncedAt: null,
+    lastSyncErrorCode: null,
+  };
+  const day = (
+    date: string,
+    values: Record<string, number>,
+  ): {
+    recordDate: Date;
+    retrievedAt: Date;
+    metricValues: Array<{
+      value: number;
+      metricDefinition: { code: string; aggregationStrategy: string };
+    }>;
+  } => ({
+    recordDate: new Date(`${date}T00:00:00.000Z`),
+    retrievedAt: new Date('2026-10-04T08:00:00.000Z'),
+    metricValues: Object.entries(values).map(([code, value]) => ({
+      value,
+      metricDefinition: { code, aggregationStrategy: 'SUM' },
+    })),
+  });
+
+  it('sums observed days, keeps a real zero day and reports a missing day as partial coverage', async () => {
+    const findMany = vi.fn(
+      async (query: {
+        where: { scope: string; recordDate?: { gte: Date; lte: Date } };
+      }) => {
+        if (query.where.scope !== 'ACCOUNT') return [];
+        // Filter case: only the selected period's records are returned.
+        if (
+          query.where.recordDate?.gte.toISOString() !==
+          '2026-10-01T00:00:00.000Z'
+        )
+          return [
+            day('2026-09-30', { USERS: 99, SESSIONS: 99, PAGE_VIEWS: 99 }),
+          ];
+        return [
+          day('2026-10-01', { USERS: 15, SESSIONS: 16, PAGE_VIEWS: 31 }),
+          // A day GA4 reported with no traffic is a real zero, not missing.
+          day('2026-10-02', { USERS: 0, SESSIONS: 0, PAGE_VIEWS: 0 }),
+          // 2026-10-03 was not reported and stays missing.
+        ];
+      },
+    );
+    const service = newService({
+      connectedAccount: { findUnique: vi.fn().mockResolvedValue(property) },
+      connectedAccountAnalyticsRecord: {
+        findMany,
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+      connectedAccountSyncJob: { findFirst: vi.fn().mockResolvedValue(null) },
+    });
+
+    const report = await service.analytics(
+      'ga-account',
+      '2026-10-01',
+      '2026-10-03',
+    );
+
+    const metric = (code: string) =>
+      report.metrics.find((item) => item.code === code);
+    expect(metric('USERS')).toMatchObject({
+      label: 'Aggregated users',
+      value: 15,
+      coverage: { status: 'PARTIAL', observedDays: 2, requestedDays: 3 },
+    });
+    expect(metric('SESSIONS')).toMatchObject({ value: 16 });
+    expect(metric('PAGE_VIEWS')).toMatchObject({ value: 31 });
+    // Metrics the provider has not supplied are unavailable, not zero.
+    expect(metric('EVENT_COUNT')).toMatchObject({
+      value: null,
+      coverage: { status: 'NONE', observedDays: 0 },
+    });
+    expect(report.metrics.map((item) => item.code)).not.toContain(
+      'AUDIENCE_SIZE',
+    );
+  });
+});
+
 describe('Meta sync job progress', () => {
   it('does not count a failed section awaiting retry as completed', () => {
     const service = newService({}) as unknown as {
@@ -304,9 +395,12 @@ describe('connected account disconnect and data deletion', () => {
   const encryptionKey = Buffer.alloc(32, 7).toString('base64');
 
   function createDisconnectService(
-    provider: 'YOUTUBE' | 'ZOHO_CAMPAIGNS' | 'INSTAGRAM',
+    provider: 'YOUTUBE' | 'GOOGLE_ANALYTICS' | 'ZOHO_CAMPAIGNS' | 'INSTAGRAM',
     credentials: { accessToken: string; refreshToken?: string },
-    relatedAccounts: Array<{ credentialCiphertext: string | null }> = [],
+    relatedAccounts: Array<{
+      credentialCiphertext: string | null;
+      provider?: string;
+    }> = [],
     credentialCiphertext?: string,
   ) {
     vi.stubEnv('INTEGRATION_TOKEN_ENCRYPTION_KEY', encryptionKey);
@@ -396,6 +490,52 @@ describe('connected account disconnect and data deletion', () => {
     const result = await service.disconnect('connected-account-id', 'actor-id');
     expect(providerClient.revokeCredentials).not.toHaveBeenCalled();
     expect(result.providerAccessRevocation).toBe('still_in_use');
+  });
+
+  it('keeps a shared Google grant when YouTube is still connected and Google Analytics is disconnected', async () => {
+    vi.stubEnv('INTEGRATION_TOKEN_ENCRYPTION_KEY', encryptionKey);
+    const { service, prisma, providerClient } = createDisconnectService(
+      'GOOGLE_ANALYTICS',
+      { accessToken: 'ga-access', refreshToken: 'ga-refresh' },
+      [
+        {
+          provider: 'YOUTUBE',
+          credentialCiphertext: encryptCredentials({
+            accessToken: 'yt-access',
+            refreshToken: 'yt-refresh',
+          }),
+        },
+      ],
+    );
+
+    const result = await service.disconnect('connected-account-id', 'actor-id');
+
+    // Google revokes every scope of a user's grant to the app, so revoking the
+    // Analytics token could also cut off YouTube for the same Google user.
+    expect(prisma.connectedAccount.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          provider: { in: ['YOUTUBE', 'GOOGLE_ANALYTICS'] },
+        }),
+      }),
+    );
+    expect(providerClient.revokeCredentials).not.toHaveBeenCalled();
+    expect(result.providerAccessRevocation).toBe('still_in_use');
+  });
+
+  it('revokes a Google Analytics grant when no other Google account uses the app', async () => {
+    const { service, providerClient } = createDisconnectService(
+      'GOOGLE_ANALYTICS',
+      { accessToken: 'ga-access', refreshToken: 'ga-refresh' },
+    );
+
+    const result = await service.disconnect('connected-account-id', 'actor-id');
+
+    expect(providerClient.revokeCredentials).toHaveBeenCalledWith(
+      'GOOGLE_ANALYTICS',
+      { accessToken: 'ga-access', refreshToken: 'ga-refresh' },
+    );
+    expect(result.providerAccessRevocation).toBe('revoked');
   });
 
   it('requires disconnect before explicit data deletion and deletes values before records', async () => {

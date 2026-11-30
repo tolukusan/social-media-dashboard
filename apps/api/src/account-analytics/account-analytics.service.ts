@@ -58,6 +58,7 @@ const connectedProviderMap: Record<
   FACEBOOK: IntegrationProvider.FACEBOOK_ORGANIC,
   LINKEDIN: IntegrationProvider.LINKEDIN_ORGANIC,
   YOUTUBE: IntegrationProvider.YOUTUBE_ANALYTICS,
+  GOOGLE_ANALYTICS: IntegrationProvider.GOOGLE_ANALYTICS,
   ZOHO_CAMPAIGNS: IntegrationProvider.ZOHO_CAMPAIGNS,
 };
 

@@ -141,6 +141,7 @@ const providerNames: Record<Provider, string> = {
   FACEBOOK: 'Facebook Pages',
   LINKEDIN: 'LinkedIn Pages',
   YOUTUBE: 'YouTube',
+  GOOGLE_ANALYTICS: 'Google Analytics',
   ZOHO_CAMPAIGNS: 'Zoho Campaigns',
 };
 const providerDescriptions: Record<Provider, string> = {
@@ -151,6 +152,8 @@ const providerDescriptions: Record<Provider, string> = {
   LINKEDIN:
     'Organization pages where you have an administrator role and approved API access.',
   YOUTUBE: 'Channels managed by the Google account you authorize.',
+  GOOGLE_ANALYTICS:
+    'Website properties (GA4) the Google account you authorize can read.',
   ZOHO_CAMPAIGNS:
     'Email campaign totals, shown separately from social account analytics.',
 };
@@ -159,6 +162,7 @@ const defaultChartMetric: Record<Provider, string> = {
   FACEBOOK: 'ORGANIC_MEDIA_VIEWS',
   LINKEDIN: 'ORGANIC_POST_IMPRESSIONS',
   YOUTUBE: 'VIEWS',
+  GOOGLE_ANALYTICS: 'PAGE_VIEWS',
   ZOHO_CAMPAIGNS: 'SENT',
 };
 const metricNames: Record<string, string> = {
@@ -169,6 +173,11 @@ const metricNames: Record<string, string> = {
   VIEWS: 'Video views',
   AUDIENCE_SIZE: 'Audience size',
   AUDIENCE_CHANGE: 'Audience change',
+  USERS: 'Aggregated users',
+  NEW_USERS: 'Aggregated new users',
+  SESSIONS: 'Sessions',
+  ENGAGED_SESSIONS: 'Engaged sessions',
+  EVENT_COUNT: 'Event count',
   OPEN_RATE: 'Zoho-reported open rate',
   UNIQUE_CLICK_RATE: 'Zoho-reported unique click rate',
 };
@@ -1983,83 +1992,86 @@ export function Accounts({
                     </div>
                   )}
                 </section>
-                <section className="account-chart-card">
-                  <div className="account-chart-heading">
-                    <div>
-                      <h3>Audience growth</h3>
-                      <p>
-                        Net audience change by day, where the provider makes it
-                        available.
-                      </p>
+                {selected.provider !== 'GOOGLE_ANALYTICS' && (
+                  <section className="account-chart-card">
+                    <div className="account-chart-heading">
+                      <div>
+                        <h3>Audience growth</h3>
+                        <p>
+                          Net audience change by day, where the provider makes
+                          it available.
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  {growthPoints.some((point) => point.value !== null) ? (
-                    <div
-                      className="account-chart"
-                      role="img"
-                      aria-label="Daily audience change trend"
-                    >
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={growthPoints} accessibilityLayer>
-                          <CartesianGrid
-                            strokeDasharray="3 3"
-                            stroke="#eaecf0"
-                          />
-                          <XAxis
-                            dataKey="date"
-                            minTickGap={26}
-                            tick={{ fontSize: 11 }}
-                            tickFormatter={(value: string) =>
-                              analytics.coverage.requestedDays > 100
-                                ? value.slice(0, 7)
-                                : value.slice(5)
-                            }
-                          />
-                          <YAxis
-                            width={48}
-                            label={{
-                              value: 'Audience change (count)',
-                              angle: -90,
-                              position: 'insideLeft',
-                            }}
-                            tickFormatter={(value: number) =>
-                              new Intl.NumberFormat(undefined, {
-                                notation: 'compact',
-                                maximumFractionDigits: 1,
-                              }).format(value)
-                            }
-                            tick={{ fontSize: 11 }}
-                          />
-                          <Tooltip
-                            labelFormatter={(value) => `Date: ${value}`}
-                            formatter={(value) => [
-                              formatValue(
-                                typeof value === 'number' ? value : null,
-                                'COUNT',
-                              ),
-                              'Audience change',
-                            ]}
-                          />
-                          <Line
-                            type="monotone"
-                            dataKey="value"
-                            name="Audience change"
-                            stroke="#118a69"
-                            strokeWidth={2.5}
-                            dot={false}
-                            connectNulls={false}
-                            isAnimationActive={false}
-                          />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  ) : (
-                    <div className="account-chart-empty">
-                      Audience growth will appear after the provider supplies
-                      daily gains or this app collects more audience snapshots.
-                    </div>
-                  )}
-                </section>
+                    {growthPoints.some((point) => point.value !== null) ? (
+                      <div
+                        className="account-chart"
+                        role="img"
+                        aria-label="Daily audience change trend"
+                      >
+                        <ResponsiveContainer width="100%" height="100%">
+                          <LineChart data={growthPoints} accessibilityLayer>
+                            <CartesianGrid
+                              strokeDasharray="3 3"
+                              stroke="#eaecf0"
+                            />
+                            <XAxis
+                              dataKey="date"
+                              minTickGap={26}
+                              tick={{ fontSize: 11 }}
+                              tickFormatter={(value: string) =>
+                                analytics.coverage.requestedDays > 100
+                                  ? value.slice(0, 7)
+                                  : value.slice(5)
+                              }
+                            />
+                            <YAxis
+                              width={48}
+                              label={{
+                                value: 'Audience change (count)',
+                                angle: -90,
+                                position: 'insideLeft',
+                              }}
+                              tickFormatter={(value: number) =>
+                                new Intl.NumberFormat(undefined, {
+                                  notation: 'compact',
+                                  maximumFractionDigits: 1,
+                                }).format(value)
+                              }
+                              tick={{ fontSize: 11 }}
+                            />
+                            <Tooltip
+                              labelFormatter={(value) => `Date: ${value}`}
+                              formatter={(value) => [
+                                formatValue(
+                                  typeof value === 'number' ? value : null,
+                                  'COUNT',
+                                ),
+                                'Audience change',
+                              ]}
+                            />
+                            <Line
+                              type="monotone"
+                              dataKey="value"
+                              name="Audience change"
+                              stroke="#118a69"
+                              strokeWidth={2.5}
+                              dot={false}
+                              connectNulls={false}
+                              isAnimationActive={false}
+                            />
+                          </LineChart>
+                        </ResponsiveContainer>
+                      </div>
+                    ) : (
+                      <div className="account-chart-empty">
+                        Audience growth will appear after the provider supplies
+                        daily gains or this app collects more audience
+                        snapshots.
+                      </div>
+                    )}
+                  </section>
+                )}
               </div>
 
               <section className="account-content-section">

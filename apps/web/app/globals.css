@@ -934,6 +934,10 @@ tbody th {
   background: #fff1f0;
   color: #c01010;
 }
+.provider-google_analytics {
+  background: #fff8e6;
+  color: #b54708;
+}
 .provider-zoho_campaigns {
   background: #fff7ed;
   color: #c4320a;
@@ -2337,6 +2341,11 @@ summary:focus-visible {
 .provider-youtube {
   color: #fff;
   background: #f04e4e;
+}
+
+.provider-google_analytics {
+  color: #fff;
+  background: #e37400;
 }
 
 .provider-zoho_campaigns {

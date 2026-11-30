@@ -326,6 +326,7 @@ enum IntegrationProvider {
   INSTAGRAM_ORGANIC
   LINKEDIN_ORGANIC
   YOUTUBE_ANALYTICS
+  GOOGLE_ANALYTICS
 
   @@schema("social_media_dashboard")
 }
@@ -345,6 +346,7 @@ enum ConnectedAccountProvider {
   FACEBOOK
   LINKEDIN
   YOUTUBE
+  GOOGLE_ANALYTICS
   ZOHO_CAMPAIGNS
 
   @@schema("social_media_dashboard")

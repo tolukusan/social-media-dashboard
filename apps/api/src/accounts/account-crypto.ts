@@ -162,6 +162,13 @@ const providerConfig: Record<
       'YouTube Data API and YouTube Analytics API must be enabled in the Google project.',
     ],
   },
+  GOOGLE_ANALYTICS: {
+    accountKind: 'SOCIAL',
+    scopes: ['https://www.googleapis.com/auth/analytics.readonly'],
+    notes: [
+      'Google Analytics 4 properties the authorizing Google account can read. The Google Analytics Data API and Admin API must be enabled in the Google project.',
+    ],
+  },
   ZOHO_CAMPAIGNS: {
     accountKind: 'EMAIL',
     scopes: ['ZohoCampaigns.campaign.READ'],
@@ -193,6 +200,10 @@ export function providerSetup(
       'INTEGRATION_LINKEDIN_API_VERSION',
     ],
     YOUTUBE: [
+      'INTEGRATION_GOOGLE_CLIENT_ID',
+      'INTEGRATION_GOOGLE_CLIENT_SECRET',
+    ],
+    GOOGLE_ANALYTICS: [
       'INTEGRATION_GOOGLE_CLIENT_ID',
       'INTEGRATION_GOOGLE_CLIENT_SECRET',
     ],

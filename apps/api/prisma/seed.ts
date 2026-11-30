@@ -795,6 +795,71 @@ const accountMetricDefinitions: AccountMetricSeed[] = [
       ],
     ],
   ),
+  // Google Analytics 4 website metrics (kpi-catalog section 6, KQ-002).
+  // Daily users are summed for period totals and labelled "Aggregated".
+  ...providerMetrics(
+    IntegrationProvider.GOOGLE_ANALYTICS,
+    AccountAnalyticsScope.ACCOUNT,
+    undefined,
+    [
+      [
+        'USERS',
+        'Aggregated users',
+        'activeUsers',
+        MetricUnit.COUNT,
+        AggregationStrategy.SUM,
+      ],
+      [
+        'NEW_USERS',
+        'Aggregated new users',
+        'newUsers',
+        MetricUnit.COUNT,
+        AggregationStrategy.SUM,
+      ],
+      [
+        'SESSIONS',
+        'Sessions',
+        'sessions',
+        MetricUnit.COUNT,
+        AggregationStrategy.SUM,
+      ],
+      [
+        'ENGAGED_SESSIONS',
+        'Engaged sessions',
+        'engagedSessions',
+        MetricUnit.COUNT,
+        AggregationStrategy.SUM,
+      ],
+      [
+        'PAGE_VIEWS',
+        'Page views',
+        'screenPageViews',
+        MetricUnit.COUNT,
+        AggregationStrategy.SUM,
+      ],
+      [
+        'EVENT_COUNT',
+        'Event count',
+        'eventCount',
+        MetricUnit.COUNT,
+        AggregationStrategy.SUM,
+      ],
+    ],
+  ),
+  ...providerMetrics(
+    IntegrationProvider.GOOGLE_ANALYTICS,
+    AccountAnalyticsScope.CONTENT,
+    undefined,
+    [
+      [
+        'PAGE_VIEWS',
+        'Page views',
+        'screenPageViews',
+        MetricUnit.COUNT,
+        AggregationStrategy.LAST,
+      ],
+    ],
+  ),
   ...providerMetrics(
     IntegrationProvider.ZOHO_CAMPAIGNS,
     AccountAnalyticsScope.EMAIL_CAMPAIGN,

@@ -332,6 +332,24 @@ An API key or service account is not a substitute for channel-owner OAuth.
 
 Reference: [YouTube authorisation credentials](https://developers.google.com/youtube/reporting/guides/registering_an_application).
 
+### 9.1 Google Analytics (GA4 website analytics)
+
+Google Analytics uses the same Google OAuth client as YouTube (ADR-016).
+
+1. In the same Google Cloud project, open **APIs & Services → Library**. Enable **Google Analytics Data API** and **Google Analytics Admin API**.
+2. In **Google Auth Platform → Data Access**, add this scope:
+
+   ```text
+   https://www.googleapis.com/auth/analytics.readonly
+   ```
+
+3. If the app is in testing, add the Google identity that can read the GA4 property as a **Test user**. That identity needs at least **Viewer** access to the property.
+4. No new environment variables are needed. Open **Accounts → Google Analytics → Connect** and choose the Google identity that can see the property.
+5. Each GA4 property that identity can read is connected. Confirm the property card appears and run an update.
+6. History is limited to what GA4 still serves. Check **Admin → Data collection and modification → Data retention** on the property.
+
+Disconnecting Google Analytics does not revoke the Google grant while YouTube is still connected, because Google revokes the whole grant. The reverse also applies. Remove access at <https://myaccount.google.com/permissions> if needed.
+
 ## 10. Zoho Campaigns
 
 1. Sign in to the Zoho account owning the required **Campaigns** reports. CRM access alone is insufficient.

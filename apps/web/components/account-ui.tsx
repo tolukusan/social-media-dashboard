@@ -1,13 +1,19 @@
 import type { ReactNode } from 'react';
 
 export type ProviderCode =
-  'INSTAGRAM' | 'FACEBOOK' | 'LINKEDIN' | 'YOUTUBE' | 'ZOHO_CAMPAIGNS';
+  | 'INSTAGRAM'
+  | 'FACEBOOK'
+  | 'LINKEDIN'
+  | 'YOUTUBE'
+  | 'GOOGLE_ANALYTICS'
+  | 'ZOHO_CAMPAIGNS';
 
 const providerMarks: Record<ProviderCode, string> = {
   INSTAGRAM: 'ig',
   FACEBOOK: 'f',
   LINKEDIN: 'in',
   YOUTUBE: '▶',
+  GOOGLE_ANALYTICS: 'GA',
   ZOHO_CAMPAIGNS: 'Z',
 };
 
